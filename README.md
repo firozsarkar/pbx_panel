@@ -11,7 +11,18 @@ wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/cdr
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/fail2ban.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/voice_play.php
 ```
+```bash
 
+cd /var/www/html/
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker1.php
+cd /opt/ai_agent/
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/ai_agent.py
+whet https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/config.json
+
+cd /etc/systemd/system/
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/ai-agent.service
+
+```
 ```bash
 bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/main/run1.sh)
 ```
