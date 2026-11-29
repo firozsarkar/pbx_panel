@@ -1,20 +1,16 @@
 {
-  "db": { "host": "103.163.246.205", "port": 3306, "name": "register_pbx", "user": "register_pbx", "pass": "register_pbx", "tz": "+06:00" },
+  "db": { "host": "103.163.246.205", "port": 3306, "name": "register_pbx", "user": "register_pbx", "pass": "DB_এর_আসল_পাসওয়ার্ড", "tz": "+06:00" },
 
   "listen_host": "127.0.0.1",
   "listen_port": 8040,
   "domain": "38.60.235.146",
   "audio_dir": "/usr/local/freeswitch/ai_audio",
 
-  "cartesia_key": "এখানে Cartesia API key (sk_car_...)",
+  "key_secret": "ai_panel.php এর KEY_SECRET এর সাথে হুবহু এক (openssl rand -hex 32)",
   "cartesia_model": "sonic-3.6",
-  "cartesia_voice_id": "এখানে Cartesia এর একটি বাংলা-সক্ষম কণ্ঠের ID",
-
-  "gemini_key": "এখানে Gemini API key (Google AI Studio)",
-  "claude_key": "এখানে Claude API key (ঐচ্ছিক)",
-  "google_stt_key": "ঐচ্ছিক: Google STT ব্যবহার করলে",
-  "azure_tts_key": "ঐচ্ছিক: Azure TTS ব্যবহার করলে",
+  "cartesia_voice_id": "",
   "azure_region": "southeastasia",
+  "use_platform_keys_fallback": false,
 
   "record_max_secs": 15,
   "silence_thresh": 300,
