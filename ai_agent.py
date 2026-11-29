@@ -205,7 +205,7 @@ def is_hallucination(text):
     t = (text or "").strip()
     if not t:
         return True
-    compact = re.sub(r"[\s।,.!?]+", "", t)
+    compact = re.sub(r"[\s।,.!?0-9০-৯]+", "", t)
     if not compact:
         return True
     if len(compact) >= 5 and len(set(compact)) <= 2:
@@ -219,7 +219,7 @@ def is_hallucination(text):
 
 
 def stt_cartesia(agent, path):
-    if not os.path.exists(path) or os.path.getsize(path) < 4000:
+    if not os.path.exists(path) or os.path.getsize(path) < 1200:
         return ""
     with open(path, "rb") as f:
         audio = f.read()
@@ -249,7 +249,7 @@ def stt_cartesia(agent, path):
 
 
 def stt_google(agent, path):
-    if not os.path.exists(path) or os.path.getsize(path) < 4000:
+    if not os.path.exists(path) or os.path.getsize(path) < 1200:
         return ""
     with open(path, "rb") as f:
         raw = f.read()
@@ -520,16 +520,21 @@ class Esl:
             name = ev.get("Event-Name")
             if name in ("CHANNEL_HANGUP", "CHANNEL_HANGUP_COMPLETE", "CHANNEL_DESTROY"):
                 raise Hangup()
-            if name == "CHANNEL_EXECUTE_COMPLETE" and ev.get("Application") == app:
+            if name == "CHANNEL_EXECUTE_COMPLETE" and (ev.get("Application") or "").lower() == app.lower():
                 return ev
 
-    async def execute(self, app, arg="", wait=True, timeout=60):
+    async def execute(self, app, arg="", wait=True, timeout=60, allow_timeout=False):
         await self.command(
             f"sendmsg\ncall-command: execute\nexecute-app-name: {app}\n"
             f"execute-app-arg: {arg}\nevent-lock: true"
         )
         if wait:
-            await self.wait_app(app, timeout)
+            try:
+                await self.wait_app(app, timeout)
+            except asyncio.TimeoutError:
+                if not allow_timeout:
+                    raise
+                log.warning("execute(%s) timed out after %ss; continuing", app, timeout)
 
 
 def clean_reply(raw):
@@ -569,12 +574,19 @@ async def conversation(conn, agent, st):
     for turn in range(int(agent["max_turns"] or 10)):
         safe_uuid = re.sub(r"[^A-Za-z0-9_-]", "", st["uuid"] or "call")
         inp = os.path.join(AUDIO_DIR, f"in_{safe_uuid}_{turn}.wav")
-        limit = int(CFG.get("record_max_secs", 10))
+        limit = int(CFG.get("record_max_secs", 8))
         rec_arg = f"{inp} {limit}"
-        await conn.execute("record", rec_arg, timeout=limit + 10)
+        await conn.execute("record", rec_arg, timeout=limit + 5, allow_timeout=True)
+        try:
+            await conn.execute("stop_record", inp, wait=False)
+        except Exception:
+            pass
+
         text = ""
         if os.path.exists(inp):
             try:
+                sz = os.path.getsize(inp)
+                log.info("Recorded %s size=%s bytes", os.path.basename(inp), sz)
                 text = await asyncio.to_thread(stt, agent, inp)
             except Exception as e:
                 log.error("STT error: %s", e)
