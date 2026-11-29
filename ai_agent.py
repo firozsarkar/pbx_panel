@@ -22,6 +22,11 @@ from xml.sax.saxutils import escape
 
 import pymysql
 
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except Exception:  # python3-cryptography না থাকলে এনক্রিপ্টেড কী পড়া যাবে না
+    AESGCM = None
+
 CFG_PATH = os.environ.get("AI_AGENT_CONFIG", "/opt/ai_agent/config.json")
 CFG = json.load(open(CFG_PATH, encoding="utf-8"))
 
@@ -79,6 +84,46 @@ def tenant_gateway(user_id):
         return r["gateway_name"] if r else ""
 
 
+# ============================ ক্লায়েন্টের API কী (ডাটাবেজ থেকে, এনক্রিপ্টেড) ============================
+KEY_NAMES = ("gemini_key", "claude_key", "cartesia_key", "google_stt_key", "azure_tts_key", "azure_region")
+
+
+def decrypt_secret(val):
+    if not val:
+        return ""
+    if not val.startswith("enc:"):
+        return val
+    if AESGCM is None or not CFG.get("key_secret"):
+        raise RuntimeError("কী ডিক্রিপ্ট হচ্ছে না: python3-cryptography ইনস্টল ও config.json এ key_secret লাগবে")
+    raw = base64.b64decode(val[4:])
+    key = hashlib.sha256(CFG["key_secret"].encode("utf-8")).digest()
+    return AESGCM(key).decrypt(raw[:12], raw[12:], None).decode("utf-8")
+
+
+def load_creds(user_id):
+    with closing(db()) as c, c.cursor() as cur:
+        cur.execute("SELECT * FROM ai_credentials WHERE user_id = %s", (user_id,))
+        row = cur.fetchone() or {}
+    out = {}
+    for k in KEY_NAMES:
+        try:
+            out[k] = decrypt_secret(row.get(k) or "")
+        except Exception as e:
+            log.error("creds decrypt failed (%s, user %s): %s", k, user_id, e)
+            out[k] = ""
+    return out
+
+
+def K(agent, name):
+    """ক্লায়েন্টের নিজের কী; না থাকলে (শুধু অনুমতি দিলে) প্ল্যাটফর্মের কী"""
+    v = (agent.get("_keys") or {}).get(name, "")
+    if not v and CFG.get("use_platform_keys_fallback"):
+        v = CFG.get(name, "") or ""
+    if not v:
+        raise RuntimeError("এই ক্লায়েন্টের %s সেট করা নেই (প্যানেল > API কী)" % name)
+    return v
+
+
 def save_log(agent, st):
     try:
         text = "\n".join(("কলার: " if who == "user" else "AI: ") + t for who, t in st["transcript"])
@@ -116,7 +161,7 @@ def stt_cartesia(agent, path):
     lang = (agent["language_code"] or "bn-BD").split("-")[0]
     body, ctype = multipart({"model": "ink-whisper", "language": lang}, "audio.wav", audio)
     req = urllib.request.Request("https://api.cartesia.ai/stt", data=body, method="POST", headers={
-        "Authorization": "Bearer " + CFG["cartesia_key"], "X-API-Key": CFG["cartesia_key"],
+        "Authorization": "Bearer " + K(agent, "cartesia_key"), "X-API-Key": K(agent, "cartesia_key"),
         "Cartesia-Version": CARTESIA_VERSION, "Content-Type": ctype})
     try:
         with urllib.request.urlopen(req, timeout=25) as r:
@@ -134,7 +179,7 @@ def stt_google(agent, path):
     cfg = {"languageCode": lang, "enableAutomaticPunctuation": True}
     if lang != "en-US":
         cfg["alternativeLanguageCodes"] = ["en-US"]
-    url = "https://speech.googleapis.com/v1/speech:recognize?key=" + urllib.parse.quote(CFG["google_stt_key"])
+    url = "https://speech.googleapis.com/v1/speech:recognize?key=" + urllib.parse.quote(K(agent, "google_stt_key"))
     r = http_json(url, {"config": cfg, "audio": {"content": audio}}, {"Content-Type": "application/json"})
     parts = [x["alternatives"][0]["transcript"] for x in r.get("results", []) if x.get("alternatives")]
     return " ".join(parts).strip()
@@ -146,9 +191,9 @@ def stt(agent, path):
     return stt_cartesia(agent, path)
 
 
-def llm_gemini(model, system, history):
+def llm_gemini(model, system, history, key):
     url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % urllib.parse.quote(model)
-    hdr = {"Content-Type": "application/json", "x-goog-api-key": CFG["gemini_key"]}
+    hdr = {"Content-Type": "application/json", "x-goog-api-key": key}
     # নতুন Gemini মডেলে temperature/top_p/top_k বাতিল — তাই পাঠানো হয় না
     body = {
         "system_instruction": {"parts": [{"text": system}]},
@@ -170,8 +215,8 @@ def llm_gemini(model, system, history):
     return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
 
 
-def llm_claude(model, system, history):
-    hdr = {"Content-Type": "application/json", "x-api-key": CFG["claude_key"], "anthropic-version": "2023-06-01"}
+def llm_claude(model, system, history, key):
+    hdr = {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}
     body = {"model": model, "max_tokens": 300, "system": system,
             "messages": [{"role": m["role"], "content": m["text"]} for m in history]}
     r = http_json("https://api.anthropic.com/v1/messages", body, hdr)
@@ -181,8 +226,8 @@ def llm_claude(model, system, history):
 def llm(agent, system, history):
     model = model_of(agent)
     if agent["llm_provider"] == "claude":
-        return llm_claude(model, system, history)
-    return llm_gemini(model, system, history)
+        return llm_claude(model, system, history, K(agent, "claude_key"))
+    return llm_gemini(model, system, history, K(agent, "gemini_key"))
 
 
 def _cached(key):
@@ -203,7 +248,7 @@ def tts_cartesia(agent, text):
             "output_format": {"container": "wav", "encoding": "pcm_s16le", "sample_rate": 8000}}
     req = urllib.request.Request("https://api.cartesia.ai/tts/bytes", data=json.dumps(body).encode("utf-8"),
                                  method="POST", headers={
-        "Authorization": "Bearer " + CFG["cartesia_key"], "X-API-Key": CFG["cartesia_key"],
+        "Authorization": "Bearer " + K(agent, "cartesia_key"), "X-API-Key": K(agent, "cartesia_key"),
         "Cartesia-Version": CARTESIA_VERSION, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=25) as r:
@@ -227,9 +272,11 @@ def tts_azure(agent, text):
         return path
     ssml = (f"<speak version='1.0' xml:lang='{lang}'><voice xml:lang='{lang}' name='{voice}'>"
             f"{escape(text)}</voice></speak>")
-    url = "https://%s.tts.speech.microsoft.com/cognitiveservices/v1" % CFG["azure_region"]
+    region = (agent.get("_keys") or {}).get("azure_region") or CFG.get("azure_region", "southeastasia")
+    region = re.sub(r"[^a-z0-9]", "", region.lower()) or "southeastasia"
+    url = "https://%s.tts.speech.microsoft.com/cognitiveservices/v1" % region
     req = urllib.request.Request(url, data=ssml.encode("utf-8"), method="POST", headers={
-        "Ocp-Apim-Subscription-Key": CFG["azure_tts_key"],
+        "Ocp-Apim-Subscription-Key": K(agent, "azure_tts_key"),
         "Content-Type": "application/ssml+xml",
         "X-Microsoft-OutputFormat": "riff-8khz-16bit-mono-pcm",
         "User-Agent": "ai-voice-agent",
@@ -469,6 +516,7 @@ async def handle(reader, writer):
             log.warning("agent %s not found/inactive/disabled", agent_id)
             await conn.execute("hangup", "NORMAL_TEMPORARY_FAILURE", wait=False)
             return
+        agent["_keys"] = await asyncio.to_thread(load_creds, agent["user_id"])
         log.info("CALL uuid=%s caller=%s agent=%s llm=%s/%s", st["uuid"], st["caller"], agent["id"],
                  agent["llm_provider"], model_of(agent))
         await asyncio.wait_for(conversation(conn, agent, st), timeout=int(agent["max_call_seconds"] or 300))
