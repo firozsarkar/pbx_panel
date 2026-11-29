@@ -105,14 +105,14 @@ def load_creds(user_id):
         cur.execute("SELECT * FROM ai_credentials WHERE user_id = %s", (user_id,))
         row = cur.fetchone() or {}
     out = {}
-    errs = set()
+    errs = {}
     for k in KEY_NAMES:
         try:
             out[k] = decrypt_secret(row.get(k) or "")
         except Exception as e:
-            log.error("creds decrypt failed (%s, user %s): %s", k, user_id, e)
+            log.error("creds decrypt failed (%s, user %s): %s %s", k, user_id, type(e).__name__, e)
             out[k] = ""
-            errs.add(k)
+            errs[k] = type(e).__name__ + (": " + str(e)[:40] if str(e) else "")
     out["_errors"] = errs
     out["_row_found"] = bool(row)
     return out
@@ -125,10 +125,10 @@ def K(agent, name):
     if not v and CFG.get("use_platform_keys_fallback"):
         v = CFG.get(name, "") or ""
     if not v:
-        if name in keys.get("_errors", ()):
-            raise RuntimeError("%s ডিক্রিপ্ট হয়নি: config.json এর key_secret আর ai_panel.php এর KEY_SECRET মিলছে না" % name)
-        raise RuntimeError("ডাটাবেজে user_id=%s এর %s নেই (ai_credentials টেবিলে ওই ইউজারের সারি %s)"
-                           % (agent.get("user_id"), name, "আছে কিন্তু ঘরটা ফাঁকা" if keys.get("_row_found") else "পাওয়া যায়নি"))
+        if name in keys.get("_errors", {}):
+            raise RuntimeError("DECRYPT_FAIL %s [%s]" % (name, keys["_errors"][name]))
+        raise RuntimeError("KEY_MISSING user_id=%s %s (%s)"
+                           % (agent.get("user_id"), name, "ঘর ফাঁকা" if keys.get("_row_found") else "সারি নেই"))
     return v
 
 
@@ -141,7 +141,7 @@ def save_log(agent, st):
                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                         (agent["id"], agent["user_id"], st["uuid"], st["caller"], int(time.time() - st["t0"]),
                          st["turns"], st["transferred"], agent["llm_provider"], model_of(agent),
-                         st["reason"][:80], text))
+                         st["reason"][:250], text))
     except Exception as e:
         log.error("save_log failed: %s", e)
 
