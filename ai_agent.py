@@ -545,10 +545,8 @@ async def conversation(conn, agent, st):
         safe_uuid = re.sub(r"[^A-Za-z0-9_-]", "", st["uuid"] or "call")
         inp = os.path.join(AUDIO_DIR, f"in_{safe_uuid}_{turn}.wav")
         limit = int(CFG.get("record_max_secs", 15))
-        await conn.execute(
-            f"record {inp} {limit} {int(CFG.get('silence_thresh', 300))} {int(CFG.get('silence_secs', 2))}",
-            timeout=limit + 15,
-        )
+        rec_arg = f"{inp} {limit} {int(CFG.get('silence_thresh', 300))} {int(CFG.get('silence_secs', 2))}"
+        await conn.execute("record", rec_arg, timeout=limit + 15)
         text = ""
         if os.path.exists(inp):
             try:
