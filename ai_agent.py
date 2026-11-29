@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """
 AI Voice Agent সার্ভিস — FreeSWITCH (outbound socket) <-> STT (Cartesia/Google) -> Gemini/Claude -> TTS (Cartesia/Azure)
+
+চালানো:  python3 ai_agent.py   (সাধারণত systemd দিয়ে)
+দরকার:   pip3 install pymysql
+কনফিগ:   /opt/ai_agent/config.json
 """
 import asyncio
 import base64
