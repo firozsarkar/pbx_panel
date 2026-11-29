@@ -208,7 +208,6 @@ def is_hallucination(text):
     compact = re.sub(r"[\s।,.!?]+", "", t)
     if not compact:
         return True
-    # একই অক্ষর বা খুব ছোট প্যাটার্ন বারবার রিপিট হলে (যেমন "নানানানান...")
     if len(compact) >= 5 and len(set(compact)) <= 2:
         return True
     for pat_len in (1, 2, 3):
@@ -220,7 +219,7 @@ def is_hallucination(text):
 
 
 def stt_cartesia(agent, path):
-    if not os.path.exists(path) or os.path.getsize(path) < 2000:
+    if not os.path.exists(path) or os.path.getsize(path) < 4000:
         return ""
     with open(path, "rb") as f:
         audio = f.read()
@@ -250,7 +249,7 @@ def stt_cartesia(agent, path):
 
 
 def stt_google(agent, path):
-    if not os.path.exists(path) or os.path.getsize(path) < 2000:
+    if not os.path.exists(path) or os.path.getsize(path) < 4000:
         return ""
     with open(path, "rb") as f:
         raw = f.read()
@@ -570,9 +569,9 @@ async def conversation(conn, agent, st):
     for turn in range(int(agent["max_turns"] or 10)):
         safe_uuid = re.sub(r"[^A-Za-z0-9_-]", "", st["uuid"] or "call")
         inp = os.path.join(AUDIO_DIR, f"in_{safe_uuid}_{turn}.wav")
-        limit = int(CFG.get("record_max_secs", 15))
-        rec_arg = f"{inp} {limit} {int(CFG.get('silence_thresh', 300))} {int(CFG.get('silence_secs', 2))}"
-        await conn.execute("record", rec_arg, timeout=limit + 15)
+        limit = int(CFG.get("record_max_secs", 10))
+        rec_arg = f"{inp} {limit}"
+        await conn.execute("record", rec_arg, timeout=limit + 10)
         text = ""
         if os.path.exists(inp):
             try:
