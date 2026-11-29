@@ -201,11 +201,29 @@ def multipart(fields, fname, fbytes, ctype="audio/wav"):
     return b"".join(out), "multipart/form-data; boundary=" + b
 
 
+def is_hallucination(text):
+    t = (text or "").strip()
+    if not t:
+        return True
+    compact = re.sub(r"[\s।,.!?]+", "", t)
+    if not compact:
+        return True
+    # একই অক্ষর বা খুব ছোট প্যাটার্ন বারবার রিপিট হলে (যেমন "নানানানান...")
+    if len(compact) >= 5 and len(set(compact)) <= 2:
+        return True
+    for pat_len in (1, 2, 3):
+        if len(compact) >= pat_len * 4:
+            pat = compact[:pat_len]
+            if pat * (len(compact) // pat_len) == compact[: (len(compact) // pat_len) * pat_len]:
+                return True
+    return False
+
+
 def stt_cartesia(agent, path):
+    if not os.path.exists(path) or os.path.getsize(path) < 2000:
+        return ""
     with open(path, "rb") as f:
         audio = f.read()
-    if not audio:
-        return ""
     lang = (agent["language_code"] or "bn-BD").split("-")[0]
     body, ctype = multipart({"model": "ink-whisper", "language": lang}, "audio.wav", audio)
     req = urllib.request.Request(
@@ -224,14 +242,18 @@ def stt_cartesia(agent, path):
             j = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Cartesia STT HTTP {e.code}: {e.read()[:200]!r}") from e
-    return (j.get("text") or "").strip()
+    txt = (j.get("text") or "").strip()
+    if is_hallucination(txt):
+        log.info("Filtered STT hallucination: %r", txt)
+        return ""
+    return txt
 
 
 def stt_google(agent, path):
+    if not os.path.exists(path) or os.path.getsize(path) < 2000:
+        return ""
     with open(path, "rb") as f:
         raw = f.read()
-    if not raw:
-        return ""
     audio = base64.b64encode(raw).decode("ascii")
     lang = agent["language_code"] or "bn-BD"
     cfg = {"languageCode": lang, "enableAutomaticPunctuation": True}
@@ -240,7 +262,11 @@ def stt_google(agent, path):
     url = "https://speech.googleapis.com/v1/speech:recognize?key=" + urllib.parse.quote(K(agent, "google_stt_key"))
     r = http_json(url, {"config": cfg, "audio": {"content": audio}}, {"Content-Type": "application/json"})
     parts = [x["alternatives"][0]["transcript"] for x in r.get("results", []) if x.get("alternatives")]
-    return " ".join(parts).strip()
+    txt = " ".join(parts).strip()
+    if is_hallucination(txt):
+        log.info("Filtered Google STT hallucination: %r", txt)
+        return ""
+    return txt
 
 
 def stt(agent, path):
