@@ -1,0 +1,14 @@
+[Unit]
+Description=AI Voice Agent (FreeSWITCH outbound socket)
+After=network.target mysql.service mariadb.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ai_agent
+Environment=AI_AGENT_CONFIG=/opt/ai_agent/config.json
+ExecStart=/usr/bin/python3 /opt/ai_agent/ai_agent.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
