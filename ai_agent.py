@@ -105,22 +105,30 @@ def load_creds(user_id):
         cur.execute("SELECT * FROM ai_credentials WHERE user_id = %s", (user_id,))
         row = cur.fetchone() or {}
     out = {}
+    errs = set()
     for k in KEY_NAMES:
         try:
             out[k] = decrypt_secret(row.get(k) or "")
         except Exception as e:
             log.error("creds decrypt failed (%s, user %s): %s", k, user_id, e)
             out[k] = ""
+            errs.add(k)
+    out["_errors"] = errs
+    out["_row_found"] = bool(row)
     return out
 
 
 def K(agent, name):
     """ক্লায়েন্টের নিজের কী; না থাকলে (শুধু অনুমতি দিলে) প্ল্যাটফর্মের কী"""
-    v = (agent.get("_keys") or {}).get(name, "")
+    keys = agent.get("_keys") or {}
+    v = keys.get(name, "")
     if not v and CFG.get("use_platform_keys_fallback"):
         v = CFG.get(name, "") or ""
     if not v:
-        raise RuntimeError("এই ক্লায়েন্টের %s সেট করা নেই (প্যানেল > API কী)" % name)
+        if name in keys.get("_errors", ()):
+            raise RuntimeError("%s ডিক্রিপ্ট হয়নি: config.json এর key_secret আর ai_panel.php এর KEY_SECRET মিলছে না" % name)
+        raise RuntimeError("ডাটাবেজে user_id=%s এর %s নেই (ai_credentials টেবিলে ওই ইউজারের সারি %s)"
+                           % (agent.get("user_id"), name, "আছে কিন্তু ঘরটা ফাঁকা" if keys.get("_row_found") else "পাওয়া যায়নি"))
     return v
 
 
