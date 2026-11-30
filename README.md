@@ -12,6 +12,11 @@ wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/fai
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/voice_play.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_cdr.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker.php
+
+
+cd /etc/freeswitch/autoload_configs/
+rm xml_curl.conf.xml
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/xml_curl.conf.xml
 ```
 ```bash
 
