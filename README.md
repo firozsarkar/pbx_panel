@@ -10,6 +10,8 @@ wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/rel
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/cdr_log.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/fail2ban.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/voice_play.php
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_cdr.php
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker.php
 ```
 ```bash
 
