@@ -24,6 +24,7 @@ wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/xml
 DOMAIN=sip.hostserverbd.com EMAIL=firoz@hostserverbd.com bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/ssl.sh)
 
 bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_webrtc.sh)
+bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_fs_tls.sh)
 
 
 ```
