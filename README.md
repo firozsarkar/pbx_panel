@@ -1,6 +1,4 @@
 ```bash
-
-bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_webrtc.sh)
 cd /var/www/html/
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/run1.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/livecall.php
@@ -22,6 +20,13 @@ rm xml_curl.conf.xml
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/xml_curl.conf.xml
 ```
 ```bash
+
+DOMAIN=sip.hostserverbd.com EMAIL=firoz@hostserverbd.com bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/ssl.sh)
+
+bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_webrtc.sh)
+
+
+``````bash
 
 cd /var/www/html/
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker1.php
