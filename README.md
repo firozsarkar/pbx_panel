@@ -29,6 +29,16 @@ bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/head
 
 ```
 ```bash
+Auto call api 
+
+mkdir auto-api-call
+cd auto-api-call
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/oc_worker.php
+wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/oc_setup.sh
+bash oc_setup.sh
+
+```
+```bash
 
 cd /var/www/html/
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker1.php
