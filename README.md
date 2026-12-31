@@ -1,4 +1,6 @@
 ```bash
+
+bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_webrtc.sh)
 cd /var/www/html/
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/run1.php
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/livecall.php
