@@ -1,26 +1,26 @@
 #!/bin/bash
-# sip server-এ Order Call worker বসানো (root দিয়ে, oc_worker.php-র সাথে একই ফোল্ডারে রেখে):
+# sip server-à¦ Order Call worker à¦¬à¦¸à¦¾à¦¨à§‹ (root à¦¦à¦¿à¦¯à¦¼à§‡, oc_worker.php-à¦° à¦¸à¦¾à¦¥à§‡ à¦à¦•à¦‡ à¦«à§‹à¦²à§à¦¡à¦¾à¦°à§‡ à¦°à§‡à¦–à§‡):
 #   bash oc_setup.sh
-# token চাইবে: panel-এর api/order_call_config.php-তে OC_WORKER_TOKEN
+# token à¦šà¦¾à¦‡à¦¬à§‡: panel-à¦à¦° api/order_call_config.php-à¦¤à§‡ OC_WORKER_TOKEN
 set -euo pipefail
 URL="${URL:-https://pbx.registercamp.com/api/order_call_worker.php}"
 CONF_XML="${CONF_XML:-/etc/freeswitch/autoload_configs/event_socket.conf.xml}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-[ "$(id -u)" = 0 ] || die "root দিয়ে চালান"
-[ -f "$HERE/oc_worker.php" ] || die "oc_worker.php একই ফোল্ডারে রাখুন"
-command -v php >/dev/null || die "php নেই: apt-get install -y php-cli php-curl"
-php -r 'exit(PHP_VERSION_ID >= 80100 && extension_loaded("curl") ? 0 : 1);' || die "PHP 8.1+ আর php-curl লাগবে"
-id freeswitch >/dev/null 2>&1 || die "freeswitch user নেই"
+[ "$(id -u)" = 0 ] || die "root à¦¦à¦¿à¦¯à¦¼à§‡ à¦šà¦¾à¦²à¦¾à¦¨"
+[ -f "$HERE/oc_worker.php" ] || die "oc_worker.php à¦à¦•à¦‡ à¦«à§‹à¦²à§à¦¡à¦¾à¦°à§‡ à¦°à¦¾à¦–à§à¦¨"
+command -v php >/dev/null || die "php à¦¨à§‡à¦‡: apt-get install -y php-cli php-curl"
+php -r 'exit(PHP_VERSION_ID >= 80100 && extension_loaded("curl") ? 0 : 1);' || die "PHP 8.1+ à¦†à¦° php-curl à¦²à¦¾à¦—à¦¬à§‡"
+id freeswitch >/dev/null 2>&1 || die "freeswitch user à¦¨à§‡à¦‡"
 
 TOKEN="${TOKEN:-}"
 [ -n "$TOKEN" ] || read -rsp "Worker token: " TOKEN; echo
-[[ "$TOKEN" =~ ^[a-f0-9]{64}$ ]] || die "token ঠিক নেই (৬৪ অক্ষর)"
+[[ "$TOKEN" =~ ^[a-f0-9]{64}$ ]] || die "token à¦ à¦¿à¦• à¦¨à§‡à¦‡ (à§¬à§ª à¦…à¦•à§à¦·à¦°)"
 
 code=$(curl -s -m 15 -o /tmp/oc_test -w '%{http_code}' -H "X-Worker-Token: $TOKEN" -H 'Content-Type: application/json' -d '{"free":0}' "$URL" || true)
-[ "$code" = 200 ] || die "panel উত্তর দিল HTTP $code। 403 হলে token বা IP মেলেনি, 404 হলে api/ ফোল্ডারে ফাইল নেই, 500 হলে panel-এর error log দেখুন"
-echo "[OK] panel-এর সাথে যোগাযোগ"
+[ "$code" = 200 ] || die "panel à¦‰à¦¤à§à¦¤à¦° à¦¦à¦¿à¦² HTTP $codeà¥¤ 403 à¦¹à¦²à§‡ token à¦¬à¦¾ IP à¦®à§‡à¦²à§‡à¦¨à¦¿, 404 à¦¹à¦²à§‡ api/ à¦«à§‹à¦²à§à¦¡à¦¾à¦°à§‡ à¦«à¦¾à¦‡à¦² à¦¨à§‡à¦‡, 500 à¦¹à¦²à§‡ panel-à¦à¦° error log à¦¦à§‡à¦–à§à¦¨"
+echo "[OK] panel-à¦à¦° à¦¸à¦¾à¦¥à§‡ à¦¯à§‹à¦—à¦¾à¦¯à§‹à¦—"
 
 PASS=$(sed 's/<!--.*-->//' "$CONF_XML" 2>/dev/null | grep -oP 'name="password"\s+value="\K[^"]+' | head -1 || true)
 PORT=$(sed 's/<!--.*-->//' "$CONF_XML" 2>/dev/null | grep -oP 'name="listen-port"\s+value="\K[0-9]+' | head -1 || true)
@@ -55,7 +55,7 @@ systemctl restart oc-worker
 sleep 6
 journalctl -u oc-worker -n 8 --no-pager -o cat
 if journalctl -u oc-worker --since '-10s' --no-pager -o cat | grep -q 'ESL connected'; then
-  echo "[OK] Order Call চালু হয়েছে"
+  echo "[OK] Order Call à¦šà¦¾à¦²à§ à¦¹à¦¯à¦¼à§‡à¦›à§‡"
 else
-  die "FreeSWITCH-এর সাথে যুক্ত হয়নি। উপরের লেখাটা পাঠান"
+  die "FreeSWITCH-à¦à¦° à¦¸à¦¾à¦¥à§‡ à¦¯à§à¦•à§à¦¤ à¦¹à¦¯à¦¼à¦¨à¦¿à¥¤ à¦‰à¦ªà¦°à§‡à¦° à¦²à§‡à¦–à¦¾à¦Ÿà¦¾ à¦ªà¦¾à¦ à¦¾à¦¨"
 fi
