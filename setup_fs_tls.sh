@@ -1,142 +1,205 @@
 #!/bin/bash
-set -euo pipefail
+# FreeSWITCH TLS: certificate, port 5061 / 7443 / 5081, firewall, অটো নবায়ন
+# সার্ভার: sip.hostserverbd.com (root দিয়ে চালাতে হবে)
+#
+#   bash tls_setup.sh          -> পুরো setup। বারবার চালানো যায়, দরকার না হলে কিছু restart করে না
+#   bash tls_setup.sh check    -> শুধু অবস্থা দেখায়, কিছু বদলায় না
+#   FORCE=1 bash tls_setup.sh  -> কল চললেও restart করবে (চলতি কল কেটে যাবে)
+#
+# SIP সেটিং আসে panel-এর fs_gateways.php থেকে। sip_profiles/internal.xml বা vars.xml এখানে কাজ করে না।
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/freeswitch/bin${EXTRA_PATH:+:$EXTRA_PATH}
 
-# === Configuration ===
 DOMAIN="${DOMAIN:-sip.hostserverbd.com}"
 EMAIL="${EMAIL:-admin@hostserverbd.com}"
-FS_CONF_DIR="${FS_CONF_DIR:-/etc/freeswitch}"
-FS_TLS_DIR="${FS_TLS_DIR:-/etc/freeswitch/tls}"
-INTERNAL_XML="$FS_CONF_DIR/sip_profiles/internal.xml"
-VARS_FILE="$FS_CONF_DIR/vars.xml"
-CERT_PATH="/etc/letsencrypt/live/$DOMAIN"
-USE_LETSENCRYPT="${USE_LETSENCRYPT:-true}"   # false দিলে gentls_cert ব্যবহার করবে
-RESTART_PROFILES="${RESTART_PROFILES:-true}" # লাইভ কল থাকলে false দিয়ে rescan ব্যবহার করতে পারেন
+WEBROOT="${WEBROOT:-/var/www/html}"
+TLS="${TLS:-/etc/freeswitch/tls}"
+LE="${LE:-/etc/letsencrypt}"
+SELF="${SELF:-/usr/local/sbin/tls_setup.sh}"
+CRON="${CRON:-/etc/cron.d/freeswitch-tls}"
+F2B="${F2B:-/etc/fail2ban/jail.d/zz-freeswitch-scan.local}"
+LOG="${LOG:-/var/log/freeswitch-tls.log}"
+WAIT="${WAIT:-60}"
+LIVE="$LE/live/$DOMAIN"
+HOOK="$LE/renewal-hooks/deploy/freeswitch-tls.sh"
 
-echo "=== 0. Backing Up FreeSWITCH Config ==="
-BACKUP_ARCHIVE="/root/fs-tls-backup-$(date +%F_%H%M%S).tar.gz"
-tar -czf "$BACKUP_ARCHIVE" "$FS_CONF_DIR"
-echo "Backup saved: $BACKUP_ARCHIVE"
+ok()   { echo "  [OK]    $*"; }
+warn() { echo "  [দেখুন] $*"; }
+die()  { echo "  [ERROR] $*" >&2; exit 1; }
+fs()   { fs_cli -x "$1" 2>/dev/null; }
 
-echo "=== 1. Setting System Hostname to $DOMAIN ==="
-hostnamectl set-hostname "$DOMAIN"
-if grep -qE '^(127\.0\.1\.1|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]+.*\bsip\b' /etc/hosts; then
-  sed -i -E "s/^(127\.0\.1\.1).*/\1 $DOMAIN sip/" /etc/hosts
-else
-  echo "127.0.1.1 $DOMAIN sip" >> /etc/hosts
-fi
+config()   { fs 'xml_locate configuration configuration name sofia.conf'; }
+port_on()  { ss -lntH "sport = :$1" 2>/dev/null | grep -qvE '\[::1\]'; }
+running()  { fs 'sofia status' | awk -v p="$1" '$1==p && $2=="profile" && /RUNNING/{f=1} END{exit !f}'; }
+calls()    { local n; n=$(fs 'show calls count' | grep -oE '^[0-9]+' | head -1); echo "${n:-0}"; }
+file_fp()  { openssl x509 -in "$TLS/$1" -noout -fingerprint -sha256 2>/dev/null; }
+port_fp()  { echo | timeout 8 openssl s_client -connect "$IP:$1" -servername "$DOMAIN" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null; }
 
-echo "=== 2. Checking DNS Resolution ==="
-SERVER_IP=$(curl -4 -s --max-time 5 https://ifconfig.me || hostname -I | awk '{print $1}')
-DNS_IP=$(getent ahostsv4 "$DOMAIN" | awk '{print $1; exit}' || true)
+# certbot-এর certificate FreeSWITCH-এর ফোল্ডারে কপি। key না মিললে আগেরটাই থাকে
+copy_cert() {
+  [ -s "$LIVE/fullchain.pem" ] && [ -s "$LIVE/privkey.pem" ] || { echo "certificate নেই: $LIVE"; return 1; }
+  [ "$(openssl x509 -in "$LIVE/fullchain.pem" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$LIVE/privkey.pem" -pubout 2>/dev/null)" ] \
+    || { echo "certificate আর key মিলছে না"; return 1; }
+  openssl x509 -in "$LIVE/fullchain.pem" -noout -checkend 3600 >/dev/null || { echo "certificate-এর মেয়াদ শেষ"; return 1; }
+  mkdir -p "$TLS"
+  local tmp f; tmp=$(mktemp -d "$TLS/.new.XXXXXX")
+  cat "$LIVE/fullchain.pem" "$LIVE/privkey.pem" > "$tmp/wss.pem"
+  cp "$tmp/wss.pem" "$tmp/agent.pem"
+  cp "$LIVE/chain.pem" "$tmp/cafile.pem"
+  for f in wss.pem agent.pem cafile.pem; do
+    chown freeswitch:freeswitch "$tmp/$f"; chmod 640 "$tmp/$f"; mv -f "$tmp/$f" "$TLS/$f"
+  done
+  rmdir "$tmp"
+}
 
-if [[ -z "$DNS_IP" ]]; then
-  echo "ERROR: $DOMAIN does not resolve to any IPv4 address. Point DNS A record to $SERVER_IP first." >&2
-  exit 1
-fi
+# কোন profile-এর restart দরকার: port বন্ধ, অথবা পুরনো certificate দেখাচ্ছে
+needs_restart() {
+  local p
+  for p in $1; do
+    port_on "$p" || return 0
+    [ "$(port_fp "$p")" = "$(file_fp "$([ "$p" = 7443 ] && echo wss.pem || echo agent.pem)")" ] || return 0
+  done
+  return 1
+}
 
-if [[ -n "$SERVER_IP" && "$SERVER_IP" != "$DNS_IP" ]]; then
-  echo "WARNING: Server IP ($SERVER_IP) differs from DNS IP ($DNS_IP). Check DNS / Cloudflare proxy." >&2
-fi
-
-echo "=== 3. Preparing TLS Certificates ==="
-mkdir -p "$FS_TLS_DIR"
-
-if [[ "$USE_LETSENCRYPT" == "true" ]]; then
-  if ! command -v certbot >/dev/null 2>&1; then
-    apt-get update -y && apt-get install -y certbot
-  fi
-
-  if [[ ! -f "$CERT_PATH/fullchain.pem" || ! -f "$CERT_PATH/privkey.pem" || ! -f "$CERT_PATH/chain.pem" ]]; then
-    certbot certonly --standalone -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL"
-  fi
-
-  TMP_AGENT="$(mktemp "$FS_TLS_DIR/.agent.pem.XXXXXX")"
-  TMP_CA="$(mktemp "$FS_TLS_DIR/.cafile.pem.XXXXXX")"
-  TMP_WSS="$(mktemp "$FS_TLS_DIR/.wss.pem.XXXXXX")"
-
-  cat "$CERT_PATH/fullchain.pem" "$CERT_PATH/privkey.pem" > "$TMP_AGENT"
-  cp "$CERT_PATH/chain.pem" "$TMP_CA"
-  cp "$TMP_AGENT" "$TMP_WSS"
-
-  mv -f "$TMP_AGENT" "$FS_TLS_DIR/agent.pem"
-  mv -f "$TMP_CA" "$FS_TLS_DIR/cafile.pem"
-  mv -f "$TMP_WSS" "$FS_TLS_DIR/wss.pem"
-
-  echo "=== 4. Configuring Certbot Auto-Renew Hook ==="
-  HOOK_DIR="/etc/letsencrypt/renewal-hooks/deploy"
-  mkdir -p "$HOOK_DIR"
-  cat <<EOF > "$HOOK_DIR/freeswitch-tls.sh"
-#!/bin/bash
-set -euo pipefail
-if [[ "\${RENEWED_LINEAGE:-}" == "$CERT_PATH" ]]; then
-  T_AGENT="\$(mktemp "$FS_TLS_DIR/.agent.pem.XXXXXX")"
-  T_CA="\$(mktemp "$FS_TLS_DIR/.cafile.pem.XXXXXX")"
-  T_WSS="\$(mktemp "$FS_TLS_DIR/.wss.pem.XXXXXX")"
-
-  cat "$CERT_PATH/fullchain.pem" "$CERT_PATH/privkey.pem" > "\$T_AGENT"
-  cp "$CERT_PATH/chain.pem" "\$T_CA"
-  cp "\$T_AGENT" "\$T_WSS"
-
-  mv -f "\$T_AGENT" "$FS_TLS_DIR/agent.pem"
-  mv -f "\$T_CA" "$FS_TLS_DIR/cafile.pem"
-  mv -f "\$T_WSS" "$FS_TLS_DIR/wss.pem"
-
-  chown freeswitch:freeswitch "$FS_TLS_DIR"/*.pem
-  chmod 640 "$FS_TLS_DIR"/*.pem
-  fs_cli -x "reloadcert"
-fi
-EOF
-  chmod +x "$HOOK_DIR/freeswitch-tls.sh"
-else
-  GENTLS=$(command -v gentls_cert || true)
-  if [[ -z "$GENTLS" ]]; then
-    for p in /usr/bin/gentls_cert /usr/local/freeswitch/bin/gentls_cert; do
-      [[ -x "$p" ]] && GENTLS="$p" && break
+# restart, তারপর সত্যিই চালু হলো কিনা দেখা। না হলে নিজে start দেয়
+restart_profile() {
+  local name=$1 i
+  echo "  $name restart হচ্ছে..."
+  if running "$name"; then fs "sofia profile $name restart" >/dev/null; sleep 3; else fs "sofia profile $name start" >/dev/null; fi
+  for _ in 1 2 3; do
+    for ((i = 0; i < WAIT; i += 2)); do
+      sleep 2
+      if running "$name" && ! needs_restart "$2"; then ok "$name চালু"; return 0; fi
     done
-  fi
-  [[ -n "$GENTLS" ]] || { echo "ERROR: gentls_cert not found" >&2; exit 1; }
-  "$GENTLS" setup -cn "$DOMAIN" -alt "DNS:$DOMAIN" -org "$DOMAIN"
-  "$GENTLS" create_server -cn "$DOMAIN" -alt "DNS:$DOMAIN" -org "$DOMAIN"
-  if [[ -f "$FS_TLS_DIR/agent.pem" ]]; then
-    cp "$FS_TLS_DIR/agent.pem" "$FS_TLS_DIR/wss.pem"
-  fi
-fi
+    running "$name" || { echo "  $name চালু হয়নি, আবার start দিচ্ছি"; fs "sofia profile $name start" >/dev/null; }
+  done
+  running "$name" || { echo "  [ERROR] $name profile বন্ধ! চালান: fs_cli -x 'sofia profile $name start'"; return 1; }
+  echo "  [ERROR] $name চলছে, কিন্তু TLS port ঠিক নেই"; return 1
+}
 
-chown -R freeswitch:freeswitch "$FS_TLS_DIR"
-chmod 750 "$FS_TLS_DIR"
-if compgen -G "$FS_TLS_DIR/*.pem" > /dev/null; then
-  chmod 640 "$FS_TLS_DIR"/*.pem
-fi
-
-echo "=== 5. Enabling SSL & Domain in vars.xml ==="
-[[ -f "$VARS_FILE" ]] || { echo "ERROR: $VARS_FILE not found" >&2; exit 1; }
-sed -i -E "s|<X-PRE-PROCESS cmd=\"set\" data=\"domain=[^\"]*\"/>|<X-PRE-PROCESS cmd=\"set\" data=\"domain=$DOMAIN\"/>|g" "$VARS_FILE"
-sed -i -E 's/(internal_ssl_enable=)false/\1true/g; s/(external_ssl_enable=)false/\1true/g' "$VARS_FILE"
-
-echo "=== 6. Ensuring tls-cert-dir in internal.xml ==="
-if [[ -f "$INTERNAL_XML" ]]; then
-  if grep -qE '<!--\s*<param name="tls-cert-dir"[^>]*-->' "$INTERNAL_XML"; then
-    sed -i -E "s|<!--\s*<param name=\"tls-cert-dir\"[^>]*-->|<param name=\"tls-cert-dir\" value=\"$FS_TLS_DIR\"/>|g" "$INTERNAL_XML"
-  elif grep -q '<param name="tls-cert-dir"' "$INTERNAL_XML"; then
-    sed -i -E "s|<param name=\"tls-cert-dir\" value=\"[^\"]*\"/>|<param name=\"tls-cert-dir\" value=\"$FS_TLS_DIR\"/>|g" "$INTERNAL_XML"
+ports_for() { # panel-এর সেটিং-এ যে TLS port আছে শুধু সেগুলো
+  local c=$1
+  if [ "$2" = internal ]; then
+    grep -q 'name="wss-binding" value=":7443"' <<<"$c" && printf '7443 '
+    grep -q 'name="tls-sip-port" value="5061"' <<<"$c" && printf '5061 '
   else
-    sed -i -E "s|(<param name=\"tls-sip-port\"[^>]*/>)|\1\n    <param name=\"tls-cert-dir\" value=\"$FS_TLS_DIR\"/>|g" "$INTERNAL_XML"
+    grep -q 'name="tls-sip-port" value="5081"' <<<"$c" && printf '5081 '
   fi
+}
+
+status() {
+  local c=$1 p prof bad=0
+  for prof in internal external; do
+    if running "$prof"; then ok "$prof profile চলছে"; else warn "$prof profile বন্ধ"; bad=1; fi
+    for p in $(ports_for "$c" "$prof"); do
+      if needs_restart "$p"; then warn "port $p: বন্ধ, বা পুরনো certificate"; bad=1; else ok "port $p চালু, certificate ঠিক"; fi
+    done
+  done
+  echo "  certificate-এর $(openssl x509 -in "$TLS/wss.pem" -noout -enddate 2>/dev/null | sed 's/notAfter=/মেয়াদ শেষ: /')"
+  openssl x509 -in "$TLS/wss.pem" -noout -checkend 1209600 >/dev/null 2>&1 || { warn "১৪ দিনের মধ্যে মেয়াদ শেষ"; bad=1; }
+  return $bad
+}
+
+[ "$(id -u)" = 0 ] || die "root দিয়ে চালান"
+MODE="${1:-setup}"
+
+if [ "$MODE" = copycert ]; then # certbot নবায়নের পর নিজে চালায়
+  copy_cert; exit $?
 fi
 
-echo "=== 7. Reloading FreeSWITCH ==="
-fs_cli -x "reloadxml"
-fs_cli -x "reloadcert"
+command -v fs_cli >/dev/null || die "fs_cli পাওয়া যায়নি"
+fs status >/dev/null || die "FreeSWITCH চলছে না"
+IP="${IP:-$(fs 'global_getvar local_ip_v4' | tr -d '[:space:]')}"
+CFG="$(config)"
 
-if [[ "$RESTART_PROFILES" == "true" ]]; then
-  fs_cli -x "sofia profile internal restart"
-  fs_cli -x "sofia profile external restart"
+if [ "$MODE" = check ]; then
+  echo "== TLS অবস্থা"; status "$CFG"; exit $?
+fi
+
+if [ "$MODE" = apply ]; then # cron থেকে: নতুন certificate এলে রাত ৩টায় (সৌদি সময়), কল না থাকলে
+  grep -q 'name="wss-binding"' <<<"$CFG" || exit 0
+  hour=$(TZ=Asia/Riyadh date +%H)
+  urgent=0
+  for p in $(ports_for "$CFG" internal) $(ports_for "$CFG" external); do
+    # চালু certificate-এর মেয়াদ ২ দিনের কম হলে রাতের অপেক্ষা নয়। port বন্ধ থাকলে বারবার restart দেয় না
+    cert=$(echo | timeout 8 openssl s_client -connect "$IP:$p" -servername "$DOMAIN" 2>/dev/null | openssl x509 2>/dev/null)
+    if [ -n "$cert" ] && ! openssl x509 -noout -checkend 172800 <<<"$cert" >/dev/null 2>&1; then urgent=1; fi
+  done
+  { [ "$hour" = 03 ] || [ "$urgent" = 1 ]; } || exit 0
+  for prof in internal external; do
+    want=$(ports_for "$CFG" "$prof")
+    if [ -n "$want" ] && needs_restart "$want" && [ "$(calls)" = 0 ]; then
+      echo "$(date '+%F %T') $prof: নতুন certificate"; restart_profile "$prof" "$want"
+    fi
+  done
+  exit 0
+fi
+
+[ "$MODE" = setup ] || die "অচেনা option: $MODE"
+[ -f "$0" ] || die "আগে file হিসেবে save করুন, তারপর: bash tls_setup.sh"
+
+echo "== ১. Panel-এর সেটিং"
+grep -q 'name="wss-binding" value=":7443"' <<<"$CFG" \
+  || die "fs_gateways.php-র সেটিং আসছে না। panel-এ নতুন fs_gateways.php আছে কিনা আর IP লক ঠিক আছে কিনা দেখুন। কিছু বদলানো হয়নি"
+INT=$(ports_for "$CFG" internal); EXT=$(ports_for "$CFG" external)
+ok "TLS port: $INT$EXT"
+
+echo "== ২. Certificate"
+command -v certbot >/dev/null || { apt-get update -qq && apt-get install -y -qq certbot; } || die "certbot install হয়নি"
+if [ ! -s "$LIVE/fullchain.pem" ]; then
+  if ss -lntH 'sport = :80' | grep -q .; then how=(--webroot -w "$WEBROOT"); else how=(--standalone); fi
+  certbot certonly "${how[@]}" -d "$DOMAIN" -n --agree-tos -m "$EMAIL" || die "certificate পাওয়া যায়নি। DNS আর port 80 দেখুন"
+fi
+copy_cert || die "certificate কপি হয়নি, আগেরটাই আছে"
+ok "certificate ঠিক আছে"
+
+echo "== ৩. অটো নবায়ন"
+[ "$0" -ef "$SELF" ] || install -m 755 "$0" "$SELF"
+mkdir -p "$(dirname "$HOOK")"
+printf '#!/bin/bash\n[ "${RENEWED_LINEAGE:-}" = "%s" ] || exit 0\nexec %s copycert\n' "$LIVE" "$SELF" > "$HOOK"
+chmod 755 "$HOOK"
+printf '# নতুন certificate এলে রাতে কল না থাকলে FreeSWITCH-এ চালু করে\n*/10 * * * * root %s apply >> %s 2>&1\n' "$SELF" "$LOG" > "$CRON"
+chmod 644 "$CRON"
+# port 80 web server ব্যবহার করলে standalone নবায়ন হয় না
+if grep -qs '^authenticator *= *standalone' "$LE/renewal/$DOMAIN.conf" && ss -lntH 'sport = :80' | grep -q .; then
+  certbot reconfigure --cert-name "$DOMAIN" -a webroot -w "$WEBROOT" -n >/dev/null 2>&1 \
+    || warn "নবায়নের পদ্ধতি webroot করা যায়নি"
+fi
+if certbot renew --cert-name "$DOMAIN" --dry-run >/tmp/certbot_dry.log 2>&1; then
+  ok "নবায়ন পরীক্ষা সফল"
 else
-  fs_cli -x "sofia profile internal rescan"
-  fs_cli -x "sofia profile external rescan"
+  warn "নবায়ন পরীক্ষা ব্যর্থ, মেয়াদ শেষের আগে ঠিক করতে হবে। দেখুন: tail -20 /tmp/certbot_dry.log"
 fi
 
-echo "=== 8. Status Check ==="
-hostname -f
-ss -tulpn | grep -E ":5061|:7443" || true
-fs_cli -x "sofia status"
+echo "== ৪. Firewall"
+if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
+  for p in $INT$EXT; do ufw allow "$p/tcp" >/dev/null && ok "port $p খোলা"; done
+fi
+if command -v fail2ban-client >/dev/null && fail2ban-client status freeswitch-scan >/dev/null 2>&1 && ! grep -qs 7443 "$F2B"; then
+  [ -f "$F2B" ] && cp -p "$F2B" "/root/$(basename "$F2B").bak"
+  cat > "$F2B" <<'EOF'
+[freeswitch-scan]
+action = iptables-multiport[actname=fs-scan-udp, name=fs-scan-udp, port="5060,5061,5080,5081,5091,7443", protocol=udp]
+         iptables-multiport[actname=fs-scan-tcp, name=fs-scan-tcp, port="5060,5061,5080,5081,5091,7443", protocol=tcp]
+EOF
+  if fail2ban-client -t >/dev/null 2>&1; then systemctl restart fail2ban && ok "ব্যান করা IP TLS port থেকেও বন্ধ"
+  else rm -f "$F2B"; [ -f "/root/$(basename "$F2B").bak" ] && cp -p "/root/$(basename "$F2B").bak" "$F2B"; warn "fail2ban সেটিং বসেনি, আগেরটাই আছে"; fi
+fi
+
+echo "== ৫. FreeSWITCH"
+fail=0
+for prof in internal external; do
+  want=$INT; [ "$prof" = external ] && want=$EXT
+  if running "$prof" && { [ -z "$want" ] || ! needs_restart "$want"; }; then ok "$prof ঠিক আছে, restart লাগেনি"; continue; fi
+  n=$(calls)
+  if running "$prof" && [ "$n" -gt 0 ] && [ "${FORCE:-0}" != 1 ]; then
+    warn "$n টা কল চলছে, তাই $prof restart হয়নি। কল না থাকলে আবার চালান"; fail=1; continue
+  fi
+  restart_profile "$prof" "$want" || fail=1
+done
+
+echo "== ৬. শেষ অবস্থা"
+status "$CFG" || fail=1
+[ "$fail" = 0 ] && echo "সব ঠিক আছে।" || echo "উপরের [দেখুন] / [ERROR] লাইনগুলো দেখুন।"
+exit "$fail"
