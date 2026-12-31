@@ -62,7 +62,7 @@ function normalizeIp(string $ip): string
 // fail2ban-client চালায়, ফেরত দেয় [exit code, output]
 function runFail2ban(string $bin, array $args): array
 {
-    $cmd = escapeshellcmd($bin);
+    $cmd = "/usr/bin/sudo -n " . escapeshellcmd($bin);
     foreach ($args as $arg) {
         $cmd .= ' ' . escapeshellarg((string)$arg);
     }
@@ -187,7 +187,7 @@ foreach ($rawIps as $candidateIp) {
 $targetIps = array_map('strval', array_keys($validIps));
 
 if ($action === 'status') {
-    $cmd = escapeshellcmd($bin) . ' status ' . escapeshellarg($jail) . ' 2>&1';
+    $cmd = "/usr/bin/sudo -n " . escapeshellcmd($bin) . ' status ' . escapeshellarg($jail) . ' 2>&1';
     $output = [];
     $exitCode = 1;
     @exec($cmd, $output, $exitCode);
