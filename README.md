@@ -26,7 +26,8 @@ DOMAIN=sip.hostserverbd.com EMAIL=firoz@hostserverbd.com bash <(curl -s https://
 bash <(curl -s https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/setup_webrtc.sh)
 
 
-``````bash
+```
+```bash
 
 cd /var/www/html/
 wget https://raw.githubusercontent.com/firozsarkar/pbx_panel/refs/heads/main/vb_worker1.php
