@@ -1,10 +1,10 @@
 <?php
 /**
- * oc_worker.php: Order Call ডায়ালার (sip server-এ systemd দিয়ে সবসময় চলে)
+ * oc_worker.php: Order Call à¦¡à¦¾à¦¯à¦¼à¦¾à¦²à¦¾à¦° (sip server-à¦ systemd à¦¦à¦¿à¦¯à¦¼à§‡ à¦¸à¦¬à¦¸à¦®à¦¯à¦¼ à¦šà¦²à§‡)
  *
- * Panel থেকে কল নেয়, FreeSWITCH দিয়ে কল করে, গ্রাহকের চাপা নম্বর ধরে ফল panel-এ পাঠায়।
+ * Panel à¦¥à§‡à¦•à§‡ à¦•à¦² à¦¨à§‡à¦¯à¦¼, FreeSWITCH à¦¦à¦¿à¦¯à¦¼à§‡ à¦•à¦² à¦•à¦°à§‡, à¦—à§à¦°à¦¾à¦¹à¦•à§‡à¦° à¦šà¦¾à¦ªà¦¾ à¦¨à¦®à§à¦¬à¦° à¦§à¦°à§‡ à¦«à¦² panel-à¦ à¦ªà¦¾à¦ à¦¾à¦¯à¦¼à¥¤
  *   1 = accept, 2 = cancel, 0 = extension / ring group
- * সেটিং: /etc/oc_worker.json (oc_setup.sh তৈরি করে)। ডাটাবেসের password এখানে লাগে না।
+ * à¦¸à§‡à¦Ÿà¦¿à¦‚: /etc/oc_worker.json (oc_setup.sh à¦¤à§ˆà¦°à¦¿ à¦•à¦°à§‡)à¥¤ à¦¡à¦¾à¦Ÿà¦¾à¦¬à§‡à¦¸à§‡à¦° password à¦à¦–à¦¾à¦¨à§‡ à¦²à¦¾à¦—à§‡ à¦¨à¦¾à¥¤
  */
 
 declare(strict_types=1);
@@ -14,12 +14,12 @@ if (PHP_SAPI !== 'cli') {
 }
 set_time_limit(0);
 
-const MAX_CALLS   = 20;   // একসাথে সর্বোচ্চ কল
-const RING_SEC    = 40;   // গ্রাহকের ফোনে সর্বোচ্চ রিং
-const AGENT_SEC   = 30;   // এক্সটেনশনে সর্বোচ্চ রিং
-const INPUT_MS    = 6000; // মেসেজের পর নম্বর চাপার জন্য অপেক্ষা
-const MENU_PLAYS  = 2;    // মেসেজ কয়বার শোনানো হবে
-const POLL_SEC    = 2.0;
+const MAX_CALLS   = 20;   // à¦à¦•à¦¸à¦¾à¦¥à§‡ à¦¸à¦°à§à¦¬à§‹à¦šà§à¦š à¦•à¦²
+const RING_SEC    = 40;   // à¦—à§à¦°à¦¾à¦¹à¦•à§‡à¦° à¦«à§‹à¦¨à§‡ à¦¸à¦°à§à¦¬à§‹à¦šà§à¦š à¦°à¦¿à¦‚
+const AGENT_SEC   = 30;   // à¦à¦•à§à¦¸à¦Ÿà§‡à¦¨à¦¶à¦¨à§‡ à¦¸à¦°à§à¦¬à§‹à¦šà§à¦š à¦°à¦¿à¦‚
+const INPUT_MS    = 6000; // à¦®à§‡à¦¸à§‡à¦œà§‡à¦° à¦ªà¦° à¦¨à¦®à§à¦¬à¦° à¦šà¦¾à¦ªà¦¾à¦° à¦œà¦¨à§à¦¯ à¦…à¦ªà§‡à¦•à§à¦·à¦¾
+const MENU_PLAYS  = 2;    // à¦®à§‡à¦¸à§‡à¦œ à¦•à¦¯à¦¼à¦¬à¦¾à¦° à¦¶à§‹à¦¨à¦¾à¦¨à§‹ à¦¹à¦¬à§‡
+const POLL_SEC    = 1.0; // à¦à¦¤ à¦¸à§‡à¦•à§‡à¦¨à§à¦¡ à¦ªà¦°à¦ªà¦° à¦¨à¦¤à§à¦¨ à¦…à¦°à§à¦¡à¦¾à¦° à¦¦à§‡à¦–à¦¾ à¦¹à¦¯à¦¼
 
 $cfg = json_decode((string)@file_get_contents(getenv('OC_CONFIG') ?: '/etc/oc_worker.json'), true);
 if (!is_array($cfg) || empty($cfg['url']) || empty($cfg['token'])) {
@@ -27,10 +27,7 @@ if (!is_array($cfg) || empty($cfg['url']) || empty($cfg['token'])) {
     exit(1);
 }
 $dir      = rtrim((string)($cfg['dir'] ?? '/var/lib/oc_worker'), '/');
-$audioDir = $dir . '/audio';
-if (!is_dir($audioDir)) {
-    mkdir($audioDir, 0755, true);
-}
+$voiceDir = rtrim((string)($cfg['voice_dir'] ?? '/usr/share/freeswitch/sounds/en/us/callie'), '/'); // upload_api.php à¦à¦–à¦¾à¦¨à§‡ à¦°à¦¾à¦–à§‡
 
 function logm(string $m): void
 {
@@ -174,7 +171,7 @@ final class Esl
     }
 }
 
-// Panel-এর সাথে কথা: অপেক্ষা করে আটকে থাকে না, তাই কেউ নম্বর চাপলে সাথে সাথে কাজ হয়
+// Panel-à¦à¦° à¦¸à¦¾à¦¥à§‡ à¦•à¦¥à¦¾: à¦…à¦ªà§‡à¦•à§à¦·à¦¾ à¦•à¦°à§‡ à¦†à¦Ÿà¦•à§‡ à¦¥à¦¾à¦•à§‡ à¦¨à¦¾, à¦¤à¦¾à¦‡ à¦•à§‡à¦‰ à¦¨à¦®à§à¦¬à¦° à¦šà¦¾à¦ªà¦²à§‡ à¦¸à¦¾à¦¥à§‡ à¦¸à¦¾à¦¥à§‡ à¦•à¦¾à¦œ à¦¹à¦¯à¦¼
 final class Panel
 {
     private \CurlMultiHandle $mh;
@@ -209,7 +206,7 @@ final class Panel
         curl_multi_add_handle($this->mh, $this->ch);
     }
 
-    /** null = এখনো চলছে, false = ব্যর্থ, array = উত্তর */
+    /** null = à¦à¦–à¦¨à§‹ à¦šà¦²à¦›à§‡, false = à¦¬à§à¦¯à¦°à§à¦¥, array = à¦‰à¦¤à§à¦¤à¦° */
     public function result(): array|false|null
     {
         curl_multi_exec($this->mh, $run);
@@ -227,35 +224,15 @@ final class Panel
         }
         return $res;
     }
-
-    public function audio(string $sha, string $dir): string
-    {
-        if (!preg_match('/^[a-f0-9]{40}$/', $sha)) {
-            return '';
-        }
-        $file = "{$dir}/{$sha}.wav";
-        if (!is_file($file)) {
-            $ch   = $this->handle('?audio=' . $sha);
-            $data = (string)curl_exec($ch);
-            if (curl_getinfo($ch, CURLINFO_HTTP_CODE) !== 200 || !str_starts_with($data, 'RIFF')) {
-                logm("AUDIO download failed {$sha}");
-                return '';
-            }
-            file_put_contents($file . '.tmp', $data);
-            chmod($file . '.tmp', 0644);
-            rename($file . '.tmp', $file);
-        }
-        return $file;
-    }
 }
 
-// FreeSWITCH inline dialplan: app:data আলাদা করতে ^, কারণ bridge-এ comma থাকে
+// FreeSWITCH inline dialplan: app:data à¦†à¦²à¦¾à¦¦à¦¾ à¦•à¦°à¦¤à§‡ ^, à¦•à¦¾à¦°à¦£ bridge-à¦ comma à¦¥à¦¾à¦•à§‡
 function inline(array $apps): string
 {
     return "'m:^:" . implode('^', $apps) . "' inline";
 }
 
-function dial(Esl $esl, Panel $panel, array $j, string $audioDir, array &$active, array &$events): void
+function dial(Esl $esl, array $j, string $voiceDir, array &$active, array &$events): void
 {
     $uuid = (string)($j['uuid'] ?? '');
     $gw   = (string)($j['gateway'] ?? '');
@@ -265,12 +242,17 @@ function dial(Esl $esl, Panel $panel, array $j, string $audioDir, array &$active
         return;
     }
     $files = [];
-    foreach ((array)($j['audio'] ?? []) as $k => $sha) {
-        $files[$k] = $panel->audio((string)$sha, $audioDir);
+    foreach ((array)($j['audio'] ?? []) as $k => $name) {
+        $path = $voiceDir . '/' . $name;
+        if (!preg_match('/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.wav$/i', (string)$name) || !is_readable($path)) {
+            logm("VOICE file missing: {$name}");
+            continue;
+        }
+        $files[$k] = $path;
     }
     if (!preg_match('/^[A-Za-z0-9_.-]+$/', $gw) || !preg_match('/^\+?\d{9,15}$/', $num) || empty($files['menu'])) {
         logm("SKIP {$uuid}: gateway, number or audio problem");
-        $events[] = ['uuid' => $uuid, 'type' => 'end', 'cause' => 'SETUP_ERROR'];
+        $events[] = ['uuid' => $uuid, 'type' => 'end', 'cause' => empty($files['menu']) ? 'VOICE_FILE_MISSING' : 'SETUP_ERROR'];
         return;
     }
     $apps = ['sleep:700'];
@@ -309,12 +291,12 @@ function pressed(Esl $esl, array &$c, string $uuid, string $digit): void
     $esl->send("bgapi uuid_transfer {$uuid} " . inline($apps));
 }
 
-/* ---------------- মূল লুপ ---------------- */
+/* ---------------- à¦®à§‚à¦² à¦²à§à¦ª ---------------- */
 $esl       = new Esl();
 $panel     = new Panel($cfg);
 $active    = [];
 $queueFile = $dir . '/events.json';
-$events    = json_decode((string)@file_get_contents($queueFile), true) ?: []; // panel-এ না পৌঁছানো খবর
+$events    = json_decode((string)@file_get_contents($queueFile), true) ?: []; // panel-à¦ à¦¨à¦¾ à¦ªà§Œà¦à¦›à¦¾à¦¨à§‹ à¦–à¦¬à¦°
 $sending   = 0;
 $jobs      = [];
 $lastPoll  = $lastDial = 0.0;
@@ -337,7 +319,7 @@ while (!$stop || $active || $jobs) {
         }
         $esl->send('event plain CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE DTMF BACKGROUND_JOB');
         logm('ESL connected');
-        foreach (array_keys($active) as $u) { // সংযোগ ছিল না, তখন শেষ হওয়া কল
+        foreach (array_keys($active) as $u) { // à¦¸à¦‚à¦¯à§‹à¦— à¦›à¦¿à¦² à¦¨à¦¾, à¦¤à¦–à¦¨ à¦¶à§‡à¦· à¦¹à¦“à¦¯à¦¼à¦¾ à¦•à¦²
             if ($esl->api("uuid_exists {$u}") === 'false') {
                 $events[] = ['uuid' => $u, 'type' => 'end', 'cause' => 'LOST'];
                 unset($active[$u]);
@@ -375,7 +357,7 @@ while (!$stop || $active || $jobs) {
         } elseif ($name === 'CHANNEL_HANGUP_COMPLETE') {
             $end = ['cause' => (string)($ev['Hangup-Cause'] ?? ''), 'billsec' => (int)($ev['variable_billsec'] ?? 0)];
         } elseif ($name === 'BACKGROUND_JOB' && preg_match('/^-ERR\s+(\S+)/', trim($body), $m)) {
-            $end = ['cause' => $m[1], 'billsec' => 0]; // কল শুরুই হয়নি, যেমন gateway বন্ধ
+            $end = ['cause' => $m[1], 'billsec' => 0]; // à¦•à¦² à¦¶à§à¦°à§à¦‡ à¦¹à¦¯à¦¼à¦¨à¦¿, à¦¯à§‡à¦®à¦¨ gateway à¦¬à¦¨à§à¦§
         }
         if ($end !== null) {
             $events[] = ['uuid' => $uuid, 'type' => 'end'] + $end;
@@ -406,9 +388,9 @@ while (!$stop || $active || $jobs) {
         ]);
     }
 
-    if ($jobs && microtime(true) - $lastDial >= 0.35) { // সেকেন্ডে সর্বোচ্চ ৩টা নতুন কল
+    if ($jobs && microtime(true) - $lastDial >= 0.35) { // à¦¸à§‡à¦•à§‡à¦¨à§à¦¡à§‡ à¦¸à¦°à§à¦¬à§‹à¦šà§à¦š à§©à¦Ÿà¦¾ à¦¨à¦¤à§à¦¨ à¦•à¦²
         $lastDial = microtime(true);
-        dial($esl, $panel, array_shift($jobs), $audioDir, $active, $events);
+        dial($esl, array_shift($jobs), $voiceDir, $active, $events);
     }
 
     if ($events !== $saved) {
