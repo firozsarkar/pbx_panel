@@ -1,50 +1,79 @@
 <?php
-header('Content-Type: application/json');
+header('Content-Type: application/json; charset=utf-8');
 
-// পাথ চেক করুন
-$csvFile = '/var/log/freeswitch/cdr-csv/Master.csv';
+const API_KEY  = 'me';
+const CSV_FILE = '/var/log/freeswitch/cdr-csv/Master.csv';
 
-if (!file_exists($csvFile)) {
-    echo json_encode(["error" => "Log file not found"]);
+function respond(int $code, array $data): void
+{
+    http_response_code($code);
+    echo json_encode($data, JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
-// ফাইলটি পড়া
-$lines = file($csvFile);
-$results = [];
+// API key check
+if (API_KEY === 'CHANGE_ME') {
+    respond(500, ['error' => 'API key not configured']);
+}
+if (!hash_equals(API_KEY, (string)($_SERVER['HTTP_X_API_KEY'] ?? ''))) {
+    respond(401, ['error' => 'Unauthorized']);
+}
 
-foreach ($lines as $line) {
-    // CSV লাইনকে অ্যারেতে কনভার্ট করা
-    $data = str_getcsv($line);
+// File check
+if (!is_readable(CSV_FILE)) {
+    respond(500, ['error' => 'Log file missing or permission denied']);
+}
 
-    // আপনার লগের ইনডেক্স অনুযায়ী ম্যাপিং
-    $results[] = [
-        "caller_id"      => $data[0] ?? '',
-        "src_number"     => $data[1] ?? '',
-        "destination"    => $data[2] ?? '',
-        "context"        => $data[3] ?? '',
-        "start_time"     => $data[4] ?? '',
-        "answer_time"    => $data[5] ?? '',
-        "end_time"       => $data[6] ?? '',
-        "duration"       => $data[7] ?? 0,
-        "billsec"        => $data[8] ?? 0,
-        "hangup_cause"   => $data[9] ?? '',
-        "uuid"           => $data[10] ?? '',
-        "bleg_uuid"      => $data[11] ?? '',
-        "read_codec"     => $data[13] ?? '',
-        "write_codec"    => $data[14] ?? ''
+// Limit: 1 - 500
+$limit = max(1, min(500, (int)($_GET['limit'] ?? 50)));
+
+// File er shesh theke pore, tai boro file eo memory kom lage
+function tailLines(string $file, int $limit): array
+{
+    $fp = fopen($file, 'rb');
+    if (!$fp) {
+        return [];
+    }
+    fseek($fp, 0, SEEK_END);
+    $pos = ftell($fp);
+    $buffer = '';
+
+    while ($pos > 0 && substr_count($buffer, "\n") <= $limit) {
+        $size = min(65536, $pos);
+        $pos -= $size;
+        fseek($fp, $pos);
+        $buffer = fread($fp, $size) . $buffer;
+    }
+    fclose($fp);
+
+    $lines = array_filter(explode("\n", $buffer), fn($l) => trim($l) !== '');
+    return array_slice($lines, -$limit);
+}
+
+$calls = [];
+foreach (array_reverse(tailLines(CSV_FILE, $limit)) as $line) {
+    $d = str_getcsv(trim($line), ',', '"', '\\');
+    $calls[] = [
+        'caller_id'    => $d[0] ?? '',
+        'src_number'   => $d[1] ?? '',
+        'destination'  => $d[2] ?? '',
+        'context'      => $d[3] ?? '',
+        'start_time'   => $d[4] ?? '',
+        'answer_time'  => $d[5] ?? '',
+        'end_time'     => $d[6] ?? '',
+        'duration'     => (int)($d[7] ?? 0),
+        'billsec'      => (int)($d[8] ?? 0),
+        'hangup_cause' => $d[9] ?? '',
+        'uuid'         => $d[10] ?? '',
+        'bleg_uuid'    => $d[11] ?? '',
+        'accountcode'  => $d[12] ?? '',
+        'read_codec'   => $d[13] ?? '',
+        'write_codec'  => $d[14] ?? '',
     ];
 }
 
-// সবশেষ কলগুলো আগে দেখানোর জন্য (Latest first)
-$results = array_reverse($results);
-
-// লিমিট সেট করা (WHMCS এর জন্য হয়তো শেষ ৫০-১০০টি কল যথেষ্ট)
-$limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 50;
-$output = array_slice($results, 0, $limit);
-
-echo json_encode([
-    "status" => "success",
-    "count"  => count($output),
-    "calls"  => $output
-], JSON_PRETTY_PRINT);
+respond(200, [
+    'status' => 'success',
+    'count'  => count($calls),
+    'calls'  => $calls,
+]);
